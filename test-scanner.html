@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <title>Test Scanner CI</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, sans-serif; background: #f5f5f3; padding: 16px; }
+    h1 { font-size: 18px; font-weight: 600; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #6b6b68; margin-bottom: 16px; }
+    .card { background: #fff; border-radius: 14px; border: 0.5px solid rgba(0,0,0,0.12); padding: 16px; margin-bottom: 12px; }
+    .camera-wrap { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
+    video { width: 100%; display: block; max-height: 300px; object-fit: cover; }
+    canvas { display: none; }
+    .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+    .frame { width: 80%; aspect-ratio: 3/1; border: 2.5px solid rgba(255,255,255,0.9); border-radius: 8px; box-shadow: 0 0 0 9999px rgba(0,0,0,0.5); }
+    .hint { position: absolute; bottom: 10px; left: 0; right: 0; text-align: center; color: rgba(255,255,255,0.9); font-size: 13px; }
+    .btn { width: 100%; height: 50px; border-radius: 10px; border: none; font-size: 16px; font-weight: 600; cursor: pointer; margin-bottom: 10px; font-family: inherit; }
+    .btn-dark { background: #1a1a18; color: #fff; }
+    .btn-blue { background: #185FA5; color: #fff; }
+    .btn-gray { background: none; border: 0.5px solid rgba(0,0,0,0.22); color: #1a1a18; height: 44px; font-size: 14px; }
+    .btn:active { opacity: 0.75; transform: scale(0.98); }
+    .shutter { width: 70px; height: 70px; border-radius: 50%; background: #fff; border: 5px solid rgba(255,255,255,0.4); cursor: pointer; display: block; margin: 0 auto 12px; position: relative; }
+    .shutter::after { content:''; position:absolute; inset:6px; background:#fff; border-radius:50%; border:2px solid #ddd; }
+    .shutter:active { transform: scale(0.9); }
+    .log { background: #f5f5f3; border-radius: 8px; padding: 10px; font-size: 12px; font-family: monospace; color: #333; max-height: 200px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+    .result-ok { background: #E1F5EE; border: 1.5px solid #1D9E75; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .result-ok h2 { color: #085041; font-size: 16px; }
+    .result-ok p { color: #085041; font-size: 14px; margin-top: 4px; }
+    .result-err { background: #FCEBEB; border: 1.5px solid #E24B4A; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .result-err p { color: #791F1F; font-size: 14px; }
+    .step { background: #E6F1FB; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; color: #0C447C; }
+    .step strong { font-weight: 600; }
+    select { width: 100%; height: 44px; padding: 0 12px; border-radius: 10px; border: 0.5px solid rgba(0,0,0,0.22); background: #fff; font-size: 15px; font-family: inherit; -webkit-appearance: none; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+
+<h1>🔬 Test Scanner Barcode</h1>
+<p class="sub">Pagina di diagnostica — prova la scansione del retro della CI</p>
+
+<div class="card">
+  <p style="font-size:13px;color:#6b6b68;margin-bottom:8px;">Metodo di scansione:</p>
+  <select id="metodo" onchange="cambiaMetodo()">
+    <option value="continuo">Streaming continuo (automatico)</option>
+    <option value="scatta">Scatta foto → analizza</option>
+    <option value="multi">Multi-frame (scatta 5 volte in rapida sequenza)</option>
+  </select>
+
+  <div class="step"><strong>Istruzioni:</strong> tieni la CI con il retro verso la fotocamera. Luce buona, documento fermo e piatto. Distanza 15-20 cm.</div>
+
+  <div id="ui-start">
+    <button class="btn btn-dark" onclick="avvia()">📷 Avvia fotocamera</button>
+  </div>
+
+  <div id="ui-camera" style="display:none;">
+    <div class="camera-wrap">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="canvas"></canvas>
+      <div class="overlay"><div class="frame"></div></div>
+      <div class="hint" id="hint">Centra il codice a barre nel riquadro</div>
+    </div>
+    <div id="shutter-wrap">
+      <button class="shutter" onclick="scatta()" id="btn-scatta" aria-label="Scatta" style="display:none;"></button>
+    </div>
+    <button class="btn btn-gray" onclick="ferma()">✕ Ferma</button>
+  </div>
+
+  <div id="ui-analisi" style="display:none;">
+    <div style="text-align:center; padding:20px;">
+      <div style="font-size:32px;margin-bottom:8px;">🔍</div>
+      <div style="font-size:14px;color:#6b6b68;" id="analisi-label">Analisi in corso…</div>
+    </div>
+  </div>
+</div>
+
+<div id="risultato" style="display:none;"></div>
+
+<div class="card">
+  <p style="font-size:12px;font-weight:600;color:#6b6b68;margin-bottom:6px;">LOG DIAGNOSTICA</p>
+  <div class="log" id="log">In attesa…</div>
+  <button class="btn btn-gray" style="margin-top:8px;" onclick="document.getElementById('log').textContent='';aggiungiLog('Log pulito');">Pulisci log</button>
+</div>
+
+<div class="card">
+  <p style="font-size:13px;font-weight:600;margin-bottom:8px;">Librerie disponibili</p>
+  <div id="lib-status" style="font-size:13px;color:#6b6b68;">Verifica in corso…</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.19.1/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dynamsoft-javascript-barcode@9.6.42/dist/dbr.js"></script>
+
+<script>
+let stream = null;
+let scanLoop = null;
+let metodo = 'continuo';
+let tentativi = 0;
+
+function aggiungiLog(msg) {
+  const el = document.getElementById('log');
+  const ts = new Date().toLocaleTimeString('it-IT');
+  el.textContent = '['+ts+'] '+msg+'\n'+el.textContent;
+}
+
+function cambiaMetodo() {
+  metodo = document.getElementById('metodo').value;
+  aggiungiLog('Metodo cambiato: '+metodo);
+}
+
+// Verifica librerie
+window.addEventListener('load', () => {
+  const status = [];
+  if (window.ZXing) status.push('✅ ZXing caricato');
+  else status.push('❌ ZXing non disponibile');
+
+  // Controlla supporto fotocamera
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    status.push('✅ getUserMedia supportato');
+  } else {
+    status.push('❌ getUserMedia NON supportato');
+  }
+
+  // Controlla HTTPS
+  if (location.protocol === 'https:') status.push('✅ HTTPS');
+  else status.push('⚠️ Non HTTPS — fotocamera bloccata');
+
+  // Info browser
+  status.push('📱 '+navigator.userAgent.substring(0,60));
+
+  document.getElementById('lib-status').innerHTML = status.join('<br>');
+  aggiungiLog('Pagina caricata. '+status.filter(s=>s.startsWith('✅')).length+'/3 check OK');
+});
+
+async function avvia() {
+  aggiungiLog('Richiesta fotocamera…');
+  document.getElementById('ui-start').style.display = 'none';
+  document.getElementById('ui-camera').style.display = 'block';
+  document.getElementById('risultato').style.display = 'none';
+
+  try {
+    const constraints = {
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        focusMode: { ideal: 'continuous' }
+      }
+    };
+    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const video = document.getElementById('video');
+    video.srcObject = stream;
+    await video.play();
+
+    const track = stream.getVideoTracks()[0];
+    const settings = track.getSettings();
+    aggiungiLog('Fotocamera OK: '+settings.width+'x'+settings.height+' facingMode:'+settings.facingMode);
+
+    if (metodo === 'continuo') avviaStreaming();
+    else if (metodo === 'scatta') document.getElementById('btn-scatta').style.display = 'block';
+    else if (metodo === 'multi') document.getElementById('btn-scatta').style.display = 'block';
+
+  } catch(e) {
+    aggiungiLog('ERRORE fotocamera: '+e.message);
+    mostraErrore('Fotocamera non accessibile: '+e.message+'. Vai in Impostazioni → Safari → Fotocamera → Consenti.');
+    ferma();
+  }
+}
+
+// ── METODO 1: Streaming continuo ──
+function avviaStreaming() {
+  if (!window.ZXing) { aggiungiLog('ZXing non disponibile'); return; }
+  document.getElementById('hint').textContent = 'Scansione automatica attiva…';
+
+  const hints = new Map();
+  hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+    ZXing.BarcodeFormat.PDF_417,
+    ZXing.BarcodeFormat.CODE_128,
+    ZXing.BarcodeFormat.CODE_39
+  ]);
+  hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+  const reader = new ZXing.BrowserMultiFormatReader(hints, 200);
+
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  tentativi = 0;
+
+  function loop() {
+    if (!stream) return;
+    if (video.readyState < 2) { scanLoop = requestAnimationFrame(loop); return; }
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+    tentativi++;
+    if (tentativi % 30 === 0) aggiungiLog('Frame analizzati: '+tentativi);
+
+    try {
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const lum = new ZXing.RGBLuminanceSource(imgData.data, canvas.width, canvas.height);
+      const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(lum));
+      const result = reader.decodeBitmap(bmp);
+      if (result) {
+        aggiungiLog('✅ LETTO! Formato:'+result.getBarcodeFormat()+' Testo:'+result.getText().substring(0,80));
+        ferma();
+        mostraRisultato(result.getText(), result.getBarcodeFormat());
+        return;
+      }
+    } catch(e) {
+      if (tentativi % 60 === 0) aggiungiLog('Nessun codice nel frame '+tentativi+' (normale)');
+    }
+    scanLoop = requestAnimationFrame(loop);
+  }
+  video.addEventListener('playing', () => { scanLoop = requestAnimationFrame(loop); }, {once:true});
+  if (video.readyState >= 3) scanLoop = requestAnimationFrame(loop);
+}
+
+// ── METODO 2 e 3: Scatta foto ──
+function scatta() {
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  aggiungiLog('Foto scattata: '+canvas.width+'x'+canvas.height);
+
+  if (metodo === 'multi') {
+    scattaMulti();
+  } else {
+    analizzaCanvas(canvas);
+  }
+}
+
+function scattaMulti() {
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const frames = [];
+  let count = 0;
+
+  document.getElementById('hint').textContent = 'Cattura frame…';
+
+  const cattura = setInterval(() => {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    frames.push(canvas.toDataURL('image/jpeg', 0.95));
+    count++;
+    aggiungiLog('Frame '+count+' catturato');
+    if (count >= 5) {
+      clearInterval(cattura);
+      analizzaFrames(frames);
+    }
+  }, 300);
+}
+
+async function analizzaFrames(frames) {
+  document.getElementById('ui-camera').style.display = 'none';
+  document.getElementById('ui-analisi').style.display = 'block';
+  ferma();
+
+  for (let i = 0; i < frames.length; i++) {
+    document.getElementById('analisi-label').textContent = 'Analisi frame '+(i+1)+'/'+frames.length+'…';
+    aggiungiLog('Analizzo frame '+(i+1));
+    const result = await analizzaImmagine(frames[i]);
+    if (result) {
+      document.getElementById('ui-analisi').style.display = 'none';
+      mostraRisultato(result.testo, result.formato);
+      return;
+    }
+  }
+  document.getElementById('ui-analisi').style.display = 'none';
+  mostraErrore('Nessun codice trovato in '+frames.length+' frame. Prova con più luce o avvicina la CI.');
+  document.getElementById('ui-start').style.display = 'block';
+}
+
+function analizzaCanvas(canvas) {
+  document.getElementById('ui-camera').style.display = 'none';
+  document.getElementById('ui-analisi').style.display = 'block';
+  ferma();
+
+  const dataURL = canvas.toDataURL('image/jpeg', 0.95);
+  analizzaImmagine(dataURL).then(result => {
+    document.getElementById('ui-analisi').style.display = 'none';
+    if (result) mostraRisultato(result.testo, result.formato);
+    else {
+      mostraErrore('Codice non trovato. Prova: più luce, CI più piatta, distanza 15-20cm.');
+      document.getElementById('ui-start').style.display = 'block';
+    }
+  });
+}
+
+function analizzaImmagine(dataURL) {
+  return new Promise(resolve => {
+    if (!window.ZXing) { resolve(null); return; }
+
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      const rotazioni = [0, 90, 180, 270];
+
+      for (const gradi of rotazioni) {
+        try {
+          if (gradi === 0) {
+            c.width = img.width; c.height = img.height;
+          } else if (gradi === 90 || gradi === 270) {
+            c.width = img.height; c.height = img.width;
+          } else {
+            c.width = img.width; c.height = img.height;
+          }
+          const ctx2 = c.getContext('2d');
+          ctx2.save();
+          ctx2.translate(c.width/2, c.height/2);
+          ctx2.rotate(gradi * Math.PI / 180);
+          ctx2.drawImage(img, -img.width/2, -img.height/2);
+          ctx2.restore();
+
+          const imgData = ctx2.getImageData(0, 0, c.width, c.height);
+
+          // Prova anche con contrasto aumentato
+          const varianti = [imgData, aumentaContrasto(imgData, c.width, c.height)];
+
+          const hints = new Map();
+          hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.PDF_417]);
+          hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+          const reader = new ZXing.BrowserMultiFormatReader(hints);
+
+          for (const variante of varianti) {
+            const lum = new ZXing.RGBLuminanceSource(variante.data, c.width, c.height);
+            const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(lum));
+            const result = reader.decodeBitmap(bmp);
+            if (result) {
+              aggiungiLog('✅ Trovato con rotazione '+gradi+'°');
+              resolve({ testo: result.getText(), formato: result.getBarcodeFormat() });
+              return;
+            }
+          }
+        } catch(e) {
+          aggiungiLog('Rotazione '+gradi+'°: nessun codice');
+        }
+      }
+      resolve(null);
+    };
+    img.src = dataURL;
+  });
+}
+
+function aumentaContrasto(imgData, w, h) {
+  const data = new Uint8ClampedArray(imgData.data);
+  for (let i = 0; i < data.length; i += 4) {
+    const avg = (data[i] + data[i+1] + data[i+2]) / 3;
+    const val = avg > 128 ? 255 : 0;
+    data[i] = data[i+1] = data[i+2] = val;
+  }
+  return new ImageData(data, w, h);
+}
+
+function ferma() {
+  if (scanLoop) { cancelAnimationFrame(scanLoop); scanLoop = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  document.getElementById('ui-camera').style.display = 'none';
+  document.getElementById('btn-scatta').style.display = 'none';
+  document.getElementById('ui-start').style.display = 'block';
+}
+
+function mostraRisultato(testo, formato) {
+  document.getElementById('risultato').style.display = 'block';
+  const raw = testo.substring(0, 200);
+  aggiungiLog('Risultato completo: '+testo);
+  document.getElementById('risultato').innerHTML = `
+    <div class="result-ok">
+      <h2>✅ Barcode letto con successo!</h2>
+      <p><strong>Formato:</strong> ${formato}</p>
+      <p><strong>Testo estratto:</strong> ${raw}${testo.length>200?'…':''}</p>
+      <p style="margin-top:8px;font-size:12px;opacity:0.8;">Lunghezza: ${testo.length} caratteri</p>
+    </div>
+    <button class="btn btn-blue" onclick="document.getElementById('ui-start').style.display='block';document.getElementById('risultato').style.display='none';">↺ Prova di nuovo</button>
+  `;
+}
+
+function mostraErrore(msg) {
+  document.getElementById('risultato').style.display = 'block';
+  document.getElementById('risultato').innerHTML = `
+    <div class="result-err"><p>⚠️ ${msg}</p></div>
+  `;
+  aggiungiLog('ERRORE: '+msg);
+}
+</script>
+</body>
+</html>
